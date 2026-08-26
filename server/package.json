@@ -1,0 +1,25 @@
+{
+  "name": "medilink-server",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "db:push": "prisma db push",
+    "db:seed": "node src/seed.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^6",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16",
+    "express": "^4",
+    "express-rate-limit": "^7",
+    "helmet": "^8",
+    "jsonwebtoken": "^9",
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "prisma": "^6"
+  }
+}

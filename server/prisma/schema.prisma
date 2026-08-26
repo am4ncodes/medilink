@@ -1,0 +1,162 @@
+// MediLink — Prisma schema (SQLite for hackathon; flip datasource to postgres for prod)
+// Design rules we follow:
+//   1. Every read/write of PHI flows through a service that writes an AuditLog row.
+//   2. Refresh tokens are stored HASHED so a DB leak can't hijack sessions.
+//   3. OTP codes are bcrypt-hashed with attempt counters + expiry — never plaintext.
+//   4. Clinical values (hb, level) are computed SERVER-SIDE; the client is never trusted.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           String        @id @default(cuid())
+  email        String?       @unique // null for SMS-only accounts
+  phone        String?       @unique // null for OAuth-only accounts
+  passwordHash String? // null for OAuth-only accounts
+  name         String
+  role         String        @default("patient") // patient | doctor | admin
+  authProvider String        @default("local") // local | google | sms
+  firebaseUid  String?       @unique
+  dob          String?
+  bloodGroup   String?
+  createdAt    DateTime      @default(now())
+  deletedAt    DateTime? // soft delete: HIPAA retention
+
+  refreshTokens RefreshToken[]
+  otpCodes      OtpCode[]
+  notifications Notification[]
+  appointments  Appointment[] @relation("PatientAppointments")
+  providerProfile Provider?
+  screenings    Screening[]
+  payments      Payment[]
+  consents      Consent[]
+}
+
+model Provider {
+  id          String  @id @default(cuid())
+  userId      String? @unique
+  user        User?   @relation(fields: [userId], references: [id])
+  name        String
+  specialty   String
+  rating      Float   @default(4.5)
+  reviewsCount Int    @default(0)
+  priceCents  Int     @default(12000)
+  expYears    Int     @default(5)
+  city        String  @default("Remote")
+  modes       String  @default("Video,In-person") // CSV until you need a join table
+  bio         String?
+  appointments Appointment[]
+}
+
+// Rotating refresh tokens — sha256-hashed at rest, family-linked for reuse detection.
+model RefreshToken {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String   @unique
+  family    String // rotation family id; reuse of an old token revokes the whole family
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  userAgent String?
+}
+
+model OtpCode {
+  id          String   @id @default(cuid())
+  user        User?    @relation(fields: [userId], references: [id])
+  userId      String? // set when the phone maps to a known account
+  phone       String
+  codeHash    String // bcrypt hash — DB leak ≠ OTP leak
+  purpose     String   @default("login")
+  attempts    Int      @default(0)
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime @default(now())
+  @@index([phone, createdAt])
+}
+
+model Screening {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  hb         Float // estimated hemoglobin g/dL (server-computed from signal)
+  level      String // No/Mild/Moderate/Severe — server-side banding only
+  confidence Int
+  region     String // eyelid | nail | skin
+  deviceMeta String? // UA/platform string, no raw images by default (consent-gated)
+  flagged    Boolean  @default(false)
+  reviewedBy String? // provider userId when confirmed/critiqued
+  createdAt  DateTime @default(now())
+  @@index([userId, createdAt])
+}
+
+model Appointment {
+  id         String   @id @default(cuid())
+  patientId  String
+  patient    User     @relation("PatientAppointments", fields: [patientId], references: [id])
+  providerId String
+  provider   Provider @relation(fields: [providerId], references: [id])
+  date       String // ISO yyyy-mm-dd (demo-day simplicity; use UTC datetime in prod)
+  time       String
+  mode       String   @default("Video visit")
+  status     String   @default("Pending") // Pending|Confirmed|Rescheduled|Completed|Cancelled
+  reason     String?
+  createdAt  DateTime @default(now())
+  @@index([patientId, date])
+  @@index([providerId, date, time])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  user      User?    @relation(fields: [userId], references: [id])
+  userId    String? // nullable: OTPs to unknown phones precede account creation
+  channel   String // sms | email
+  template  String // booking_confirmed | otp | screening_flagged ...
+  target    String // masked in logs
+  status    String   @default("queued") // queued|sent|failed|mocked
+  body      String
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
+}
+
+// HIPAA §164.312(b) — record every PHI access: who, what, when, from where.
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String? // null for anonymous/failed auth
+  action    String // e.g. SCREENING_READ, APPT_CREATE, LOGIN_SUCCESS, AUTH_OTP_FAIL
+  resource  String // e.g. Screening:cuid
+  ip        String?
+  userAgent String?
+  meta      String? // JSON string
+  createdAt DateTime @default(now())
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
+model Payment {
+  id             String   @id @default(cuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+  stripeRef      String?  @unique
+  amountCents    Int
+  status         String   @default("pending") // pending|paid|failed|refunded
+  plan           String
+  createdAt      DateTime @default(now())
+}
+
+model Consent {
+  id       String   @id @default(cuid())
+  userId   String
+  user     User     @relation(fields: [userId], references: [id])
+  kind     String // tos | hipaa_data_processing | image_analysis | marketing
+  granted  Boolean
+  version  String   @default("1.0")
+  at       DateTime @default(now())
+  @@index([userId, kind])
+}
