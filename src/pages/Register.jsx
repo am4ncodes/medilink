@@ -34,10 +34,16 @@ export default function Register() {
     if (Object.keys(errs).length) return;
 
     setBusy(true);
-    const user = await register(form.name, form.email, form.password, form.role);
-    setBusy(false);
-    showToast(`Account created — welcome, ${user.name.split(' ')[0]}!`, 'success');
-    nav(ROLE_HOME[user.role], { replace: true });
+    try {
+      const user = await register(form.name, form.email, form.password, form.role);
+      showToast(`Account created — welcome, ${user.name.split(' ')[0]}!`, 'success');
+      nav(ROLE_HOME[user.role], { replace: true });
+    } catch (err) {
+      setErrors((prev) => ({ ...prev, email: err.message }));
+      showToast(err.message, 'error');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (

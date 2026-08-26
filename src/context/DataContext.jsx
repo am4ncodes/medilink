@@ -98,6 +98,20 @@ export function DataProvider({ children }) {
 
   // CREATE appointment (offline-first + sync queue)
   const addAppointment = useCallback(async (data) => {
+    // If online, validate slot with server first to avoid double-book UX
+    if (isApiOnline() !== false && navigator.onLine) {
+      const res = await apiPost('/appointments', { providerId: data.providerId, date: data.date, time: data.time, mode: data.mode, reason: data.title });
+      if (res && res.error) {
+        if (res.status === 409) throw new Error('That slot was just taken — please pick another time.');
+        throw new Error(res.error);
+      }
+      if (res && res.appointment) {
+        const serverAppt = { ...data, id: res.appointment.id || uid(), status: res.appointment.status || 'Pending', createdAt: res.appointment.createdAt || new Date().toISOString() };
+        setAppointments((a) => [serverAppt, ...a]);
+        putAppointmentLocal(serverAppt).catch(()=>{});
+        return serverAppt;
+      }
+    }
     const appt = { id: uid(), status: 'Pending', createdAt: new Date().toISOString(), ...data };
     await api(appt, 400);
     setAppointments((a) => [appt, ...a]);
@@ -106,33 +120,38 @@ export function DataProvider({ children }) {
       clientId: appt.id,
       payload: { providerId: appt.providerId, provider: appt.provider, date: appt.date, time: appt.time, mode: appt.mode, reason: appt.title },
     }).catch(()=>{});
-    // try immediate server booking if online
-    if (isApiOnline() && navigator.onLine) {
-      apiPost('/appointments', { providerId: appt.providerId, date: appt.date, time: appt.time, mode: appt.mode, reason: appt.title }).catch(()=>{});
-    }
     return appt;
   }, []);
 
   // UPDATE reschedule (offline-first)
   const rescheduleAppointment = useCallback(async (id, date, time) => {
+    if (isApiOnline() !== false && navigator.onLine) {
+      const { apiPatch } = await import('../api.js');
+      const res = await apiPatch(`/appointments/${id}`, { date, time });
+      if (res && res.error) {
+        if (res.status === 409) throw new Error('That new slot is taken.');
+        throw new Error(res.error);
+      }
+      if (res && res.appointment) {
+        setAppointments((a) => a.map((x) => (x.id === id ? { ...x, date: res.appointment.date, time: res.appointment.time, status: res.appointment.status } : x)));
+        return;
+      }
+    }
     await api(null, 300);
     setAppointments((a) => a.map((x) => (x.id === id ? { ...x, date, time, status: 'Rescheduled' } : x)));
     enqueue({ kind: 'appointment_reschedule', clientId: uid(), payload: { appointmentId: id, date, time } }).catch(()=>{});
-    if (isApiOnline() && navigator.onLine) {
-      const { apiPatch } = await import('../api.js');
-      apiPatch(`/appointments/${id}`, { date, time }).catch(()=>{});
-    }
   }, []);
 
   // Cancel (offline-first)
   const cancelAppointment = useCallback(async (id) => {
+    if (isApiOnline() !== false && navigator.onLine) {
+      const { apiDelete } = await import('../api.js');
+      const res = await apiDelete(`/appointments/${id}`);
+      if (res && res.error) throw new Error(res.error);
+    }
     await api(null, 300);
     setAppointments((a) => a.map((x) => (x.id === id ? { ...x, status: 'Cancelled' } : x)));
     enqueue({ kind: 'appointment_cancel', clientId: uid(), payload: { appointmentId: id } }).catch(()=>{});
-    if (isApiOnline() && navigator.onLine) {
-      const { apiDelete } = await import('../api.js');
-      apiDelete(`/appointments/${id}`).catch(()=>{});
-    }
   }, []);
 
   const toggleUserStatus = useCallback(async (id) => {

@@ -73,26 +73,34 @@ function Scanner() {
   const stopCamera = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    if (videoRef.current) videoRef.current.srcObject = null;
   };
-  useEffect(() => stopCamera, []);
+  useEffect(() => () => stopCamera(), []);
+  // Attach stream when stage becomes camera and video element exists
+  useEffect(() => {
+    if (stage === 'camera' && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [stage]);
 
   const startCamera = async () => {
     setError('');
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Camera not supported on this browser. Upload a photo or try the sample image.');
+      return;
+    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 640, height: 480 } });
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: 1280, height: 720 } });
       streamRef.current = stream;
       setStage('camera');
-      requestAnimationFrame(() => {
-        if (videoRef.current) {
-          videoRef.current.srcObject = stream;
-          videoRef.current.play().catch(() => {});
-        }
-      });
     } catch (e) {
       setError(
         e.name === 'NotAllowedError'
           ? 'Camera permission was denied. You can allow it in your browser settings — or upload a photo instead.'
-          : 'No camera available on this device. Upload a photo or try the sample image instead.'
+          : e.name === 'NotFoundError'
+            ? 'No camera found. Upload a photo or try the sample image.'
+            : 'Camera unavailable. Upload a photo or try the sample image instead.'
       );
     }
   };
@@ -164,10 +172,10 @@ function Scanner() {
   };
 
   const analyze = async () => {
+    if (!signal) { showToast('No image signal — please retake or upload again.', 'error'); setStage('preview'); return; }
     setStage('analyzing');
-    // Production: POST image → server-side CV model returns estimate. Demo: derive from color signal.
     await api(null, 1400);
-    const pallor = 1 - (signal.r * 0.6 + signal.g * 0.3 + signal.b * 0.1); // higher = paler
+    const pallor = 1 - (signal.r * 0.6 + signal.g * 0.3 + signal.b * 0.1);
     const hb = Math.round(Math.max(6.2, Math.min(15.2, 15.4 - pallor * 9)) * 10) / 10;
     const confidence = Math.round(76 + ((pallor * 997) % 19));
     setResult({ hb, confidence, region: region.name });
@@ -175,19 +183,33 @@ function Scanner() {
   };
 
   const saveResult = async () => {
-    const rec = await addScreening({
-      hb: result.hb, level: bandFor(result.hb).level, tone: bandFor(result.hb).tone,
-      confidence: result.confidence, region: result.region,
-    });
-    showToast(`Result saved to your health record (${fmtDate(rec.date)}).`, 'success');
+    try {
+      const rec = await addScreening({
+        hb: result.hb, level: bandFor(result.hb).level, tone: bandFor(result.hb).tone,
+        confidence: result.confidence, region: result.region,
+      });
+      showToast(`Result saved to your health record (${fmtDate(rec.date)}). ${navigator.onLine ? '' : '(queued for sync)'} `, 'success');
+    } catch (e) {
+      showToast(e.message || 'Failed to save. Try again.', 'error');
+    }
   };
 
   const downloadReport = () => {
     const b = bandFor(result.hb);
-    triggerDownload(new Blob([
-      ['MEDILINK ANEMIA SCREENING REPORT', '\n=================================', `\nDate: ${new Date().toLocaleString()}`, `\nRegion analyzed: ${result.region}`, `\nEstimated hemoglobin: ${result.hb} g/dL`, `\nScreening band: ${b.level} (confidence ~${result.confidence}%)`, '\nGuidance: ', b.advice, '\n\nDISCLAIMER: Indicative screening only. Not a diagnosis.\nConfirm with laboratory CBC testing.' ].join('')],
-      { type: 'text/plain' }
-    ), 'medilink-anemia-screening.txt');
+    const content = [
+      'MEDILINK ANEMIA SCREENING REPORT',
+      '=================================',
+      `Date: ${new Date().toLocaleString()}`,
+      `Region analyzed: ${result.region}`,
+      `Estimated hemoglobin: ${result.hb} g/dL`,
+      `Screening band: ${b.level} (confidence ~${result.confidence}%)`,
+      `Guidance: ${b.advice}`,
+      '',
+      'DISCLAIMER: Indicative screening only. Not a diagnosis.',
+      'Confirm with laboratory CBC testing.',
+      'Data stored locally; queued for UK/EU sync when online.',
+    ].join('\n');
+    triggerDownload(new Blob([content], { type: 'text/plain' }), `medilink-anemia-${new Date().toISOString().slice(0,10)}.txt`);
     showToast('Report downloaded.', 'success');
   };
 

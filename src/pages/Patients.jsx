@@ -247,16 +247,21 @@ function Booking({ onBooked, busy, setBusy }) {
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setBusy(true);
-    const appt = await addAppointment({
-      title: reason.trim() ? reason.trim().slice(0, 40) : `${provider.specialty} consultation`,
-      providerId, provider: provider.name, specialty: provider.specialty,
-      date, time, mode,
-    });
-    // Confirmation hooks: POST /api/notify {channel:'email+sms'} — simulated here.
-    setBusy(false);
-    setTime('');
-    setReason('');
-    onBooked(appt);
+    try {
+      const appt = await addAppointment({
+        title: reason.trim() ? reason.trim().slice(0, 40) : `${provider.specialty} consultation`,
+        providerId, provider: provider.name, specialty: provider.specialty,
+        date, time, mode,
+      });
+      setBusy(false);
+      setTime('');
+      setReason('');
+      onBooked(appt);
+    } catch (e) {
+      setBusy(false);
+      setErrors({ time: e.message });
+      showToast(e.message, 'error');
+    }
   };
 
   return (

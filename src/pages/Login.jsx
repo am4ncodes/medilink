@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { Activity, Eye, EyeOff, LogIn } from 'lucide-react';
+import { Activity, Eye, EyeOff, LogIn, Globe } from 'lucide-react';
 import { useAuth, ROLE_HOME } from '../context/AuthContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
 import { Field, Spinner } from '../components/ui.jsx';
@@ -8,7 +8,7 @@ import { Field, Spinner } from '../components/ui.jsx';
 export default function Login() {
   const nav = useNavigate();
   const location = useLocation();
-  const { login, loginAs, requestSmsOtp, verifySmsOtp } = useAuth();
+  const { login, loginAs, requestSmsOtp, verifySmsOtp, loginWithGoogle } = useAuth();
   const { showToast } = useToast();
 
   const [email, setEmail] = useState(location.state?.email || '');
@@ -47,12 +47,17 @@ export default function Login() {
   };
 
   const sendSmsCode = async () => {
+    const trimmed = phone.trim();
+    if (!trimmed) { showToast('Enter a mobile number.', 'error'); return; }
+    if (!/^\+?[\d\s()-]{7,15}$/.test(trimmed)) { showToast('Enter a valid UK number (+44 7… or 07…)', 'error'); return; }
+    setFormError('');
     setBusy(true);
     try {
-      const res = await requestSmsOtp(phone);
+      const res = await requestSmsOtp(trimmed.replace(/\s/g, ''));
       setSmsStage('code');
-      showToast(res.devCode ? `Demo mode — your code is ${res.devCode}` : `Code sent to ${phone}.`, res.devCode ? 'info' : 'success');
+      showToast(res.devCode ? `Demo mode — your code is ${res.devCode}` : `Code sent to ${trimmed}.`, res.devCode ? 'info' : 'success');
     } catch (err) {
+      setFormError(err.message);
       showToast(err.message, 'error');
     } finally {
       setBusy(false);
@@ -108,7 +113,7 @@ export default function Login() {
             <input
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              placeholder="+1 555 010 2030"
+              placeholder="+44 7700 900000"
               aria-label="Mobile number for SMS sign-in"
               inputMode="tel"
             />
@@ -127,8 +132,20 @@ export default function Login() {
               maxLength={6}
             />
             <button className="button small" type="submit" disabled={busy || code.length !== 6}>Verify</button>
+            <button type="button" className="button small secondary" onClick={() => { setSmsStage('idle'); setCode(''); setFormError(''); }}>Change number</button>
           </form>
         )}
+
+        <button className="oauth" onClick={async () => {
+          setBusy(true);
+          try {
+            const demoEmail = `google_${Date.now()}@gmail.com`;
+            const u = await loginWithGoogle(demoEmail, 'Google User');
+            go(u);
+          } catch (e) { showToast(e.message, 'error'); } finally { setBusy(false); }
+        }} disabled={busy}>
+          <Globe size={16} /> Continue with Google (demo)
+        </button>
 
         <div className="divider">or explore a demo role instantly</div>
 

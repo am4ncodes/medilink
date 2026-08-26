@@ -114,14 +114,20 @@ function ProviderModal({ provider: p, onClose }) {
     if (!time) return setError('Select a time slot to continue.');
     setError('');
     setBooking(true);
-    const appt = await addAppointment({
-      title: reason.trim() ? reason.trim().slice(0, 40) : `${p.specialty} consultation`,
-      providerId: p.id, provider: p.name, specialty: p.specialty, date, time,
-      mode: p.modes.includes('Video') ? 'Video visit' : 'In-person',
-    });
-    setBooking(false);
-    showToast(`Booked with ${p.name}, ${fmtDate(date)} at ${time}. Confirmation email + SMS sent.`, 'success');
-    onClose(appt);
+    try {
+      const appt = await addAppointment({
+        title: reason.trim() ? reason.trim().slice(0, 40) : `${p.specialty} consultation`,
+        providerId: p.id, provider: p.name, specialty: p.specialty, date, time,
+        mode: p.modes.includes('Video') ? 'Video visit' : 'In-person',
+      });
+      setBooking(false);
+      showToast(`Booked with ${p.name}, ${fmtDate(date)} at ${time}. Confirmation email + SMS sent.`, 'success');
+      onClose(appt);
+    } catch (e) {
+      setBooking(false);
+      setError(e.message || 'Booking failed. Try another slot.');
+      showToast(e.message || 'Booking failed', 'error');
+    }
   };
 
   const submitReview = async (e) => {

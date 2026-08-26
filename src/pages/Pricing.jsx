@@ -4,16 +4,20 @@ import { Check, Minus, ShieldCheck, RefreshCcw, Sparkles, CheckCircle2 } from 'l
 import { plans, compareRows, ANNUAL_DISCOUNT } from '../data/pricing.js';
 import { PageHero, Modal, Field, Badge, Spinner, cx } from '../components/ui.jsx';
 import { useToast } from '../context/ToastContext.jsx';
+import { useAuth } from '../context/AuthContext.jsx';
 import { isEmail, api } from '../utils.js';
+import { apiPost, isApiOnline } from '../api.js';
 
 export default function Pricing() {
   const nav = useNavigate();
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [annual, setAnnual] = useState(true);
   const [checkout, setCheckout] = useState(null); // plan being purchased
   const [email, setEmail] = useState('');
   const [error, setError] = useState('');
   const [stage, setStage] = useState('form'); // form | paying | done
+  const [serverUrl, setServerUrl] = useState('');
 
   const priceOf = (p) => (annual ? Math.round(p.monthly * (1 - ANNUAL_DISCOUNT)) : p.monthly);
 
@@ -31,10 +35,31 @@ export default function Pricing() {
     if (!isEmail(email)) return setError('Enter a valid email for the receipt and account invite.');
     setError('');
     setStage('paying');
-    // Replace with Stripe checkout session creation: POST /api/billing/checkout
-    await api(null, 1100);
-    setStage('done');
-    showToast(`${checkout.name} plan activated for ${email.trim()}`, 'success');
+    try {
+      // Prefer real backend checkout when online + authenticated
+      if (isApiOnline() !== false && user) {
+        const res = await apiPost('/billing/checkout', { plan: checkout.id });
+        if (res && !res.error && res.url) {
+          if (res.mode === 'mock') {
+            await api(null, 800);
+            setStage('done');
+            showToast(`${checkout.name} plan activated (mock — no charge).`, 'success');
+            return;
+          }
+          setServerUrl(res.url);
+          window.location.href = res.url;
+          return;
+        }
+        if (res && res.error) throw new Error(res.error);
+      }
+      await api(null, 1100);
+      setStage('done');
+      showToast(`${checkout.name} plan activated for ${email.trim()}`, 'success');
+    } catch (e) {
+      setError(e.message || 'Checkout failed. Please try again.');
+      setStage('form');
+      showToast(e.message || 'Checkout failed', 'error');
+    }
   };
 
   return (

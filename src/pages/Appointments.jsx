@@ -34,11 +34,15 @@ export default function Appointments() {
   };
 
   const doCancel = async () => {
-    await cancelAppointment(cancelId);
-    const appt = appointments.find((a) => a.id === cancelId);
-    showToast(`"${appt?.title}" was cancelled. Refund issued if applicable.`, 'success');
-    notify(`cancellation confirmed for "${appt?.title}"`);
-    setCancelId(null);
+    try {
+      await cancelAppointment(cancelId);
+      const appt = appointments.find((a) => a.id === cancelId);
+      showToast(`"${appt?.title}" was cancelled. Refund issued if applicable.`, 'success');
+      notify(`cancellation confirmed for "${appt?.title}"`);
+      setCancelId(null);
+    } catch (e) {
+      showToast(e.message || 'Failed to cancel', 'error');
+    }
   };
 
   return (
@@ -134,11 +138,15 @@ export default function Appointments() {
         <RescheduleModal
           appt={resched}
           onClose={() => setResched(null)}
-          onDone={(date, time) => {
-            rescheduleAppointment(resched.id, date, time);
-            showToast(`Rescheduled "${resched.title}" to ${fmtDate(date)} at ${time}.`, 'success');
-            notify(`reschedule confirmed for "${resched.title}"`);
-            setResched(null);
+          onDone={async (date, time) => {
+            try {
+              await rescheduleAppointment(resched.id, date, time);
+              showToast(`Rescheduled "${resched.title}" to ${fmtDate(date)} at ${time}.`, 'success');
+              notify(`reschedule confirmed for "${resched.title}"`);
+              setResched(null);
+            } catch (e) {
+              showToast(e.message || 'Reschedule failed', 'error');
+            }
           }}
         />
       )}

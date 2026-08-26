@@ -35,7 +35,7 @@ export function AuthProvider({ children }) {
 
   // Real backend path: returns parsed response or null (caller falls back to demo).
   const tryServer = async (path, body) => {
-    if (!isApiOnline()) return null;
+    if (isApiOnline() === false) return null;
     const res = await apiPost(path, body);
     if (!res) return null; // network failure → fallback
     if (res.error) throw new Error(res.error); // real validation/auth error → surface it
@@ -49,8 +49,7 @@ export function AuthProvider({ children }) {
       const u = await tryServer('/auth/login', { email, password });
       if (u) { setUser(u); return u; }
     } catch (e) {
-      // Offline/fallback only when the API is unreachable; auth errors propagate.
-      if (isApiOnline()) throw e;
+      if (isApiOnline() !== false) throw e;
     }
     await api();
     return setUser(persist({ name: email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), email: email.trim(), role: role || inferRole(email) }));
@@ -68,7 +67,7 @@ export function AuthProvider({ children }) {
       const u = await tryServer('/auth/register', { name, email, password, role });
       if (u) { setUser(u); return u; }
     } catch (e) {
-      if (isApiOnline()) throw e;
+      if (isApiOnline() !== false) throw e;
     }
     await api(null, 800);
     return setUser(persist({ name: name.trim(), email: email.trim(), role }));
@@ -94,8 +93,27 @@ export function AuthProvider({ children }) {
 
   const requestReset = useCallback(async (email) => {
     if (!isEmail(email)) throw new Error('Enter a valid email address.');
+    // Try backend if online, otherwise mock success (no enumeration)
+    if (isApiOnline() !== false) {
+      try {
+        const res = await apiPost('/auth/request-reset', { email });
+        if (res && res.error) throw new Error(res.error);
+      } catch { /* swallow — still show success to avoid enumeration */ }
+    }
     await api(null, 900);
     return true;
+  }, []);
+
+  const loginWithGoogle = useCallback(async (email, name) => {
+    try {
+      const u = await tryServer('/auth/google', { email, name });
+      if (u) { setUser(u); return u; }
+    } catch (e) {
+      if (isApiOnline() !== false) throw e;
+    }
+    // Fallback demo google identity
+    await api(null, 600);
+    return setUser(persist({ name: name || email.split('@')[0], email: email.trim(), role: 'patient' }));
   }, []);
 
   const logout = useCallback(() => {
@@ -106,7 +124,7 @@ export function AuthProvider({ children }) {
   }, []);
 
   return (
-    <Ctx.Provider value={{ user, login, loginAs, register, requestReset, logout, requestSmsOtp, verifySmsOtp }}>
+    <Ctx.Provider value={{ user, login, loginAs, register, requestReset, logout, requestSmsOtp, verifySmsOtp, loginWithGoogle }}>
       {children}
     </Ctx.Provider>
   );
