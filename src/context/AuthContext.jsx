@@ -2,8 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { api, isEmail, load, save } from '../utils';
 import { pingApi, isApiOnline, apiGet, apiPost, setTokens, getTokens, clearTokens } from '../api';
 
-// Hybrid auth: uses the real backend when reachable, falls back to client-side demo
-// mode otherwise. Identical external interface either way — UI never breaks.
+// Core auth: uses the real backend when reachable, falls back to client-side demo
+// mode only when the backend is truly unavailable. Identical external interface.
 const Ctx = createContext(null);
 export const ROLE_HOME = { patient: '/patients', doctor: '/providers', admin: '/admin' };
 const DEMO_NAMES = { patient: 'Alex Morgan', doctor: 'Dr. Maya Chen', admin: 'Sam Rivera' };
@@ -43,7 +43,7 @@ export function AuthProvider({ children }) {
     return persist(res.user);
   };
 
-  const login = useCallback(async (email, password, role) => {
+const login = useCallback(async (email, password, role) => {
     validate(email, password);
     try {
       const u = await tryServer('/auth/login', { email, password });
@@ -51,7 +51,7 @@ export function AuthProvider({ children }) {
     } catch (e) {
       if (isApiOnline() !== false) throw e;
     }
-    await api();
+    // Fallback to demo when backend is unreachable — no enumeration.
     return setUser(persist({ name: email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), email: email.trim(), role: role || inferRole(email) }));
   }, []);
 

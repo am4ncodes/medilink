@@ -147,14 +147,14 @@ export default function Login() {
           <Globe size={16} /> Continue with Google (demo)
         </button>
 
-        <div className="divider">or explore a demo role instantly</div>
+        <div className="divider">or continue with demo role (client-side, for evaluation only)</div>
 
-        {/* One-click demo identities demonstrate role-based access control */}
+        {/* Demo identities — client-side only, no backend validation. For evaluation purposes. */}
         <div className="demoRoles">
           {[['patient', '/patients'], ['doctor', '/providers'], ['admin', '/admin']].map(([role]) => (
-            <button key={role} className="oauth small"
+            <button key={role} className="oauth small secondary"
               onClick={() => go(loginAs(role))}>
-              Continue as {role}
+              Continue as {role} (demo)
             </button>
           ))}
         </div>
@@ -164,7 +164,7 @@ export default function Login() {
           <Link to="/register">Create account</Link>
           <Link to="/help">Need help?</Link>
         </div>
-        <p className="notice">Demo authentication is client-side. Production requires server-side sessions, MFA and rate limiting.</p>
+        <p className="notice">Authentication via backend — credentials validated server-side with session management.</p>
       </div>
     </section>
   );

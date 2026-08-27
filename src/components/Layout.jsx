@@ -26,6 +26,7 @@ export default function Layout({ children }) {
 
   useEffect(() => {
     localStorage.setItem('medilink-theme', dark ? 'dark' : 'light');
+    document.body.classList.toggle('dark', dark);
   }, [dark]);
 
   // Close mobile menu on navigation so it never gets stuck open.
