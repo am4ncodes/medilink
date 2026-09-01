@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
-import { Activity, Menu, X, Sun, Moon, LogOut, Megaphone, WifiOff, CloudUpload, ShieldCheck } from 'lucide-react';
+import { Activity, Menu, X, Sun, Moon, LogOut, Megaphone, WifiOff, CloudUpload, ShieldCheck, Globe } from 'lucide-react';
 import Footer from './Footer.jsx';
 import { useAuth, ROLE_HOME } from '../context/AuthContext.jsx';
 import { useData } from '../context/DataContext.jsx';
+import { useLanguage } from '../context/LanguageContext.jsx';
 
 const NAV_LINKS = [
   ['Anemia Scan', '/scan'],
@@ -23,6 +24,7 @@ export default function Layout({ children }) {
   const { user, logout } = useAuth();
   const { announcement, pendingSync, doSync } = useData();
   const [isOnline, setIsOnline] = useState(typeof navigator !== 'undefined' ? navigator.onLine : true);
+  const { lang, setLang, languages } = useLanguage();
 
   useEffect(() => {
     localStorage.setItem('medilink-theme', dark ? 'dark' : 'light');
@@ -75,6 +77,20 @@ export default function Layout({ children }) {
           ))}
         </nav>
         <div className="navActions">
+          <div className="langSelector" role="group" aria-label="Language">
+            {Object.entries(languages).map(([code, name]) => (
+              <button
+                key={code}
+                className={lang === code ? 'active' : ''}
+                onClick={() => setLang(code)}
+                aria-pressed={lang === code}
+                title={name}
+              >
+                {code === 'en' ? '🇬🇧' : '🇪🇸'}
+              </button>
+            ))}
+          </div>
+
           <button
             className="icon"
             onClick={() => setDark((d) => !d)}

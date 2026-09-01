@@ -5,12 +5,28 @@ import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { maskPhone, maskEmail } from './audit.js';
 
+let wsSend = null;
+
+export function setWSSender(sender) {
+  wsSend = sender;
+}
+
 async function record(userId, channel, template, target, body) {
   const status = 'sent';
   const row = await prisma.notification.create({
     data: { userId, channel, template, target: target.slice(0, 80), body: body.slice(0, 500), status },
   });
   return row;
+}
+
+async function sendRealtime(userId, type, payload) {
+  if (wsSend) {
+    try {
+      wsSend(userId, { type, payload, timestamp: new Date().toISOString() });
+    } catch (e) {
+      console.error('[WS] Send failed:', e.message);
+    }
+  }
 }
 
 export async function sendSms(userId, to, template, body) {
@@ -64,6 +80,8 @@ export const notify = {
       if (user?.email) tasks.push(sendEmail(userId, user.email, 'booking_confirmed', 'Appointment confirmed', msg).catch(() => {}));
       else tasks.push(record(userId, 'email', 'booking_confirmed', 'no-email', msg).catch(() => {}));
       if (tasks.length) await Promise.allSettled(tasks);
+      // Real-time notification
+      await sendRealtime(userId, 'appointment_update', { type: 'confirmed', provider, date, time, mode, message: msg });
     } catch (e) {
       console.error('[notify.bookingConfirmed]', e.message);
     }
@@ -77,5 +95,22 @@ export const notify = {
     } catch (e) {
       console.error('[notify.screeningFlagged]', e.message);
     }
+    await sendRealtime(userId, 'screening_update', { type: 'flagged', hb, level, message: `Screening flagged: ${hb} g/dL (${level})` });
+  },
+  appointmentCancelled: async (userId, { provider, date, time }) => {
+    const msg = `MediLink: Your appointment with ${provider} on ${date} at ${time} was cancelled.`;
+    await sendRealtime(userId, 'appointment_update', { type: 'cancelled', provider, date, time, message: msg });
+  },
+  appointmentRescheduled: async (userId, { provider, date, time }) => {
+    const msg = `MediLink: Your appointment with ${provider} was rescheduled to ${date} at ${time}.`;
+    await sendRealtime(userId, 'appointment_update', { type: 'rescheduled', provider, date, time, message: msg });
+  },
+  labResultReady: async (userId, { testName, resultUrl }) => {
+    const msg = `MediLink: Your ${testName} results are ready.`;
+    await sendRealtime(userId, 'notification', { type: 'lab_result', testName, resultUrl, message: msg });
+  },
+  prescriptionReady: async (userId, { medication, pharmacy }) => {
+    const msg = `MediLink: Your prescription for ${medication} is ready at ${pharmacy}.`;
+    await sendRealtime(userId, 'notification', { type: 'prescription_ready', medication, pharmacy, message: msg });
   },
 };

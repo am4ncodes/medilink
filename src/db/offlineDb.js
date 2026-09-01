@@ -12,6 +12,14 @@ const STORES = {
   meta: 'meta',
 };
 
+// Lightweight band helper (mirrors server) — defined early for hoisting safety in modules
+function bandFor(hb) {
+  if (hb >= 12) return { level: 'No anemia', tone: 'good' };
+  if (hb >= 10) return { level: 'Mild anemia', tone: 'warn' };
+  if (hb >= 8) return { level: 'Moderate anemia', tone: 'bad' };
+  return { level: 'Severe anemia', tone: 'bad' };
+}
+
 let dbPromise = null;
 
 function openDB() {
@@ -120,6 +128,7 @@ export async function setMeta(key, value) {
 // Sync engine — called on online event, on interval, and after enqueue
 let syncing = false;
 let syncTimer = null;
+let currentBatch = null;
 
 export function trySyncSoon(delay = 800) {
   if (syncTimer) clearTimeout(syncTimer);
@@ -144,20 +153,20 @@ export async function doSync() {
   syncing = true;
   try {
     // Send in batches of 10
-    const batch = queue.slice(0, 10);
+    currentBatch = queue.slice(0, 10);
     const tokenData = (()=>{ try{ return JSON.parse(localStorage.getItem('medilink-tokens')); } catch { return null; } })();
     const accessToken = tokenData?.accessToken;
     const res = await fetch('/api/sync/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}) },
-      body: JSON.stringify(batch.map(({ clientId, kind, payload, createdAt }) => ({ clientId, kind, payload, createdAt }))),
+      body: JSON.stringify(currentBatch.map(({ clientId, kind, payload, createdAt }) => ({ clientId, kind, payload, createdAt }))),
     });
     if (!res.ok) {
       const err = await res.json().catch(()=>({ error: res.statusText }));
       // Auth failure: don't retry same batch immediately
       if (res.status === 401 || res.status === 403) {
         await tx([STORES.syncQueue], 'readwrite', (s) => {
-          batch.forEach(op => s.put({ ...op, lastError: err.error || 'Auth failed', attempts: op.attempts+1 }));
+          currentBatch.forEach(op => s.put({ ...op, lastError: err.error || 'Auth failed', attempts: op.attempts+1 }));
         });
         return;
       }
@@ -175,7 +184,7 @@ export async function doSync() {
           const getReqAppt = appt.get(r.clientId);
           getReqAppt.onsuccess = () => { const rec = getReqAppt.result; if (rec) appt.put({ ...rec, pendingSync: false, _local: false }); };
         } else {
-          const orig = batch.find(b=>b.clientId===r.clientId);
+          const orig = currentBatch.find(b=>b.clientId===r.clientId);
           if (orig) q.put({ ...orig, lastError: r.error, attempts: orig.attempts+1 });
         }
       });
@@ -186,13 +195,16 @@ export async function doSync() {
     // Pull latest from server to hydrate local cache
     await pullSince().catch(()=>{});
   } catch (e) {
-    await tx([STORES.syncQueue], 'readwrite', (s) => {
-      // bump attempts for batch
-      // we don't have batch here in catch scope — reload queue and bump all with lastError null
-    });
+    // bump attempts for current batch
+    if (currentBatch && currentBatch.length > 0) {
+      await tx([STORES.syncQueue], 'readwrite', (s) => {
+        currentBatch.forEach(op => s.put({ ...op, lastError: e.message || 'Sync error', attempts: op.attempts+1 }));
+      });
+    }
     const q2 = await getQueue();
     if (q2.length) trySyncSoon(Math.min(60000, 3000 * Math.pow(1.5, q2[0]?.attempts || 0)));
   } finally {
+    currentBatch = null;
     syncing = false;
   }
 }
@@ -211,14 +223,6 @@ export async function pullSince() {
     appointments.forEach(a => appt.put({ id: a.id, title: a.reason || `${a.provider?.specialty || 'Visit'}`, providerId: a.providerId, provider: a.provider?.name || a.providerId, date: a.date, time: a.time, mode: a.mode, status: a.status, createdAt: a.createdAt, _local: false }));
     meta.put({ key: 'lastPull', value: serverTime });
   });
-}
-
-// Lightweight band helper (mirrors server)
-function bandFor(hb) {
-  if (hb >= 12) return { level: 'No anemia', tone: 'good' };
-  if (hb >= 10) return { level: 'Mild anemia', tone: 'warn' };
-  if (hb >= 8) return { level: 'Moderate anemia', tone: 'bad' };
-  return { level: 'Severe anemia', tone: 'bad' };
 }
 
 // Auto-init: listen to online/offline and periodic sync

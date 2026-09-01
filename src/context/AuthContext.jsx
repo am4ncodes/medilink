@@ -52,12 +52,15 @@ const login = useCallback(async (email, password, role) => {
       if (isApiOnline() !== false) throw e;
     }
     // Fallback to demo when backend is unreachable — no enumeration.
-    return setUser(persist({ name: email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), email: email.trim(), role: role || inferRole(email) }));
+    const fallbackUser = persist({ name: email.split('@')[0].replace(/[._-]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()), email: email.trim(), role: role || inferRole(email) });
+    setUser(fallbackUser);
+    return fallbackUser;
   }, []);
 
   const loginAs = useCallback((role) => {
-    const u = { name: DEMO_NAMES[role], email: `${role}@medilink.demo`, role };
-    return setUser(persist(u));
+    const u = persist({ name: DEMO_NAMES[role], email: `${role}@medilink.demo`, role });
+    setUser(u);
+    return u;
   }, []);
 
   const register = useCallback(async (name, email, password, role) => {
@@ -70,7 +73,9 @@ const login = useCallback(async (email, password, role) => {
       if (isApiOnline() !== false) throw e;
     }
     await api(null, 800);
-    return setUser(persist({ name: name.trim(), email: email.trim(), role }));
+    const fallbackUser = persist({ name: name.trim(), email: email.trim(), role });
+    setUser(fallbackUser);
+    return fallbackUser;
   }, []);
 
   // SMS OTP pass — full backend round-trip (no demo fallback: needs the SMS service).
@@ -113,7 +118,9 @@ const login = useCallback(async (email, password, role) => {
     }
     // Fallback demo google identity
     await api(null, 600);
-    return setUser(persist({ name: name || email.split('@')[0], email: email.trim(), role: 'patient' }));
+    const fallbackUser = persist({ name: name || email.split('@')[0], email: email.trim(), role: 'patient' });
+    setUser(fallbackUser);
+    return fallbackUser;
   }, []);
 
   const logout = useCallback(() => {

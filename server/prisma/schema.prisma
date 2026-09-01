@@ -36,6 +36,10 @@ model User {
   screenings    Screening[]
   payments      Payment[]
   consents      Consent[]
+  dependents    Dependent[]
+  prescriptions Prescription[]
+  labOrders     LabOrder[]
+  videoCalls    VideoCall[]
 }
 
 model Provider {
@@ -52,6 +56,9 @@ model Provider {
   modes       String  @default("Video,In-person") // CSV until you need a join table
   bio         String?
   appointments Appointment[]
+  prescriptions Prescription[]
+  labOrders   LabOrder[]
+  videoCalls  VideoCall[]
 }
 
 // Rotating refresh tokens — sha256-hashed at rest, family-linked for reuse detection.
@@ -108,6 +115,7 @@ model Appointment {
   status     String   @default("Pending") // Pending|Confirmed|Rescheduled|Completed|Cancelled
   reason     String?
   createdAt  DateTime @default(now())
+  videoCall  VideoCall?
   @@index([patientId, date])
   @@index([providerId, date, time])
 }
@@ -159,4 +167,146 @@ model Consent {
   version  String   @default("1.0")
   at       DateTime @default(now())
   @@index([userId, kind])
+}
+
+model Dependent {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name          String
+  relationship  String   // child | parent | spouse | other
+  dob           String?  // ISO date
+  gender        String?  // male | female | other
+  bloodGroup    String?
+  allergies     String?
+  medications   String?
+  conditions    String?
+  notes         String?
+  avatarUrl     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  prescriptions Prescription[]
+  labOrders     LabOrder[]
+  @@index([userId])
+}
+
+model Pharmacy {
+  id          String   @id @default(cuid())
+  name        String
+  address     String
+  phone       String
+  email       String?
+  hours       String?
+  latitude    Float?
+  longitude   Float?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  prescriptions Prescription[]
+  refills     PrescriptionRefill[]
+  @@index([name])
+}
+
+model Prescription {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dependentId   String?  // for family prescriptions
+  dependent     Dependent? @relation(fields: [dependentId], references: [id])
+  medication    String
+  dosage        String
+  frequency     String
+  quantity      Int
+  refills       Int      @default(0)
+  refillsUsed   Int      @default(0)
+  prescriberId  String
+  prescriber    Provider @relation(fields: [prescriberId], references: [id])
+  pharmacyId    String?
+  pharmacy      Pharmacy? @relation(fields: [pharmacyId], references: [id])
+  status        String   @default("active") // active | completed | cancelled | on-hold | expired
+  instructions  String?
+  startDate     DateTime @default(now())
+  endDate       DateTime?
+  lastFilled    DateTime?
+  nextRefill    DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  refillRequests PrescriptionRefill[]
+  @@index([userId, status])
+  @@index([prescriberId])
+  @@index([pharmacyId])
+}
+
+model PrescriptionRefill {
+  id            String   @id @default(cuid())
+  prescriptionId String
+  prescription  Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  requestedBy   String
+  status        String   @default("pending") // pending | approved | denied | ready | picked-up
+  pharmacyId    String?
+  pharmacy      Pharmacy? @relation(fields: [pharmacyId], references: [id])
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@index([prescriptionId, status])
+}
+
+model LabOrder {
+  id            String   @id @default(cuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  dependentId   String?  // for family members
+  dependent     Dependent? @relation(fields: [dependentId], references: [id])
+  providerId    String
+  provider      Provider @relation(fields: [providerId], references: [id])
+  panel         String   // e.g., "CBC", "Metabolic Panel", "Lipid Panel"
+  tests         String   // JSON array of specific tests ordered
+  status        String   @default("ordered") // ordered | collected | processing | completed | cancelled
+  orderedAt     DateTime @default(now())
+  collectedAt   DateTime?
+  resultedAt    DateTime?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  results       LabResult[]
+  @@index([userId, status])
+  @@index([providerId])
+}
+
+model LabResult {
+  id            String   @id @default(cuid())
+  labOrderId    String
+  labOrder      LabOrder @relation(fields: [labOrderId], references: [id], onDelete: Cascade)
+  testName      String
+  loincCode     String?  // LOINC code for standardization
+  value         String
+  unit          String?
+  referenceRange String?
+  flag          String?  // normal | high | low | critical | abnormal
+  notes         String?
+  resultedAt    DateTime @default(now())
+  createdAt     DateTime @default(now())
+  @@index([labOrderId])
+  @@index([testName])
+}
+
+model VideoCall {
+  id            String   @id @default(cuid())
+  appointmentId String   @unique
+  appointment   Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  roomName      String   @unique
+  providerId    String
+  provider      Provider @relation(fields: [providerId], references: [id])
+  patientId     String
+  patient       User     @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  status        String   @default("waiting") // waiting | active | ended | failed
+  startedAt     DateTime?
+  endedAt       DateTime?
+  duration      Int?     // in seconds
+  recordingUrl  String?
+  notes         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  @@index([providerId, status])
+  @@index([patientId, status])
 }

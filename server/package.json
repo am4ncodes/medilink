@@ -17,6 +17,7 @@
     "express-rate-limit": "^7",
     "helmet": "^8",
     "jsonwebtoken": "^9",
+    "ws": "^8.21.3",
     "zod": "^3"
   },
   "devDependencies": {

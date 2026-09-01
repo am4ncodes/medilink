@@ -1,17 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity, Calendar, FileText, Pill, HeartPulse, Search, Bell,
   ChevronRight, Download, CheckCircle2, Clock, ClipboardList, MessageSquare, ScanLine,
+  Users, Plus, Edit, Trash2, AlertTriangle,
 } from 'lucide-react';
 import { providers } from '../data/providers.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useData } from '../context/DataContext.jsx';
 import { useToast } from '../context/ToastContext.jsx';
-import { Field, Tabs, EmptyState, Spinner, Badge, Breadcrumbs, Sparkline } from '../components/ui.jsx';
-import { api, cx, fmtDate, isEmail, isPhone, isUkPhone, nhsNumberValid, load, save, slotsFor, todayISO, nextDays } from '../utils.js';
+import { Field, Tabs, EmptyState, Spinner, Badge, Breadcrumbs, Sparkline, Modal, cx } from '../components/ui.jsx';
+import { api, cx as _cx, fmtDate, isEmail, isPhone, isUkPhone, nhsNumberValid, load, save, slotsFor, todayISO, nextDays, uid } from '../utils.js';
 
-const TABS = ['Overview', 'Anemia screening', 'Book appointment', 'Health records', 'Prescriptions', 'Profile'];
+const TABS = ['Overview', 'Anemia screening', 'Book appointment', 'Health records', 'Prescriptions', 'Dependents', 'Profile'];
+
+const RELATIONSHIPS = ['child', 'parent', 'spouse', 'other'];
+const GENDERS = ['male', 'female', 'other'];
 
 const RECORDS = [
   { id: 'r1', type: 'Lab panel — lipid & metabolic', date: '2026-08-21', by: 'Dr. James Okafor' },
@@ -74,6 +78,7 @@ export default function Patients() {
         {tab === 'Book appointment' && <Booking onBooked={(a) => { setTab('Overview'); showToast(`Booked ${a.title} with ${a.provider}. Confirmation email + SMS sent.`, 'success'); }} busy={busy} setBusy={setBusy} />}
         {tab === 'Health records' && <Records />}
         {tab === 'Prescriptions' && <Prescriptions showToast={showToast} />}
+        {tab === 'Dependents' && <DependentsTab />}
         {tab === 'Profile' && <Profile user={user} showToast={showToast} />}
       </main>
     </div>
@@ -413,20 +418,6 @@ function Profile({ user, showToast }) {
     showToast('Profile saved successfully. Offline copy kept locally; will sync when online.', 'success');
   };
 
-  const exportData = async () => {
-    try {
-      const token = JSON.parse(localStorage.getItem('medilink-tokens')||'null')?.accessToken;
-      if (!token) { showToast('Sign in to export your data.', 'info'); return; }
-      const res = await fetch('/api/gdpr/export', { headers:{ Authorization:`Bearer ${token}` } });
-      if (!res.ok) throw new Error('Export failed');
-      const data = await res.json();
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type:'application/json' });
-      const { triggerDownload } = await import('../utils.js');
-      triggerDownload(blob, `medilink-gdpr-export-${new Date().toISOString().slice(0,10)}.json`);
-      showToast('GDPR export downloaded.', 'success');
-    } catch (e) { showToast(e.message, 'error'); }
-  };
-
   return (
     <section className="dashPanel profileForm">
       <div className="panelTitle"><h3>Profile details</h3><button className="button tiny secondary" onClick={exportData}>Export my data (GDPR)</button></div>
@@ -445,4 +436,152 @@ function Profile({ user, showToast }) {
       <p className="notice">UK GDPR: data stored locally (IndexedDB) and synced to UK/EU residency backend when online. Use Export to download your portable data.</p>
     </section>
   );
+}
+
+// ── Dependents tab ─────────────────────────────────────────────────
+function DependentsTab() {
+  const { showToast } = useToast();
+  const { user } = useAuth();
+  const [dependents, setDependents] = useState(() => load('medilink-dependents', []));
+  const [editing, setEditing] = useState(null);
+  const [deleting, setDeleting] = useState(null);
+  const [form, setForm] = useState(initialForm());
+  const [errors, setErrors] = useState({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    save('medilink-dependents', dependents);
+  }, [dependents]);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    const errs = {};
+    if (!form.name.trim()) errs.name = 'Name is required.';
+    if (!form.relationship) errs.relationship = 'Relationship is required.';
+    if (form.dob && form.dob > todayISO()) errs.dob = 'Date of birth cannot be in the future.';
+    setErrors(errs);
+    if (Object.keys(errs).length) return;
+
+    const isEdit = !!editing;
+    setBusy(true);
+    try {
+      await api(null, 400);
+      const dep = { ...form, id: editing?.id || uid(), userId: user.id, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+      if (isEdit) {
+        setDependents(dependents.map(d => d.id === editing.id ? dep : d));
+        showToast('Dependent updated', 'success');
+      } else {
+        setDependents([dep, ...dependents]);
+        showToast('Dependent added', 'success');
+      }
+      setEditing(null);
+      setForm(initialForm());
+    } catch (e) {
+      showToast(e.message || 'Failed to save', 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (!deleting) return;
+    setDependents(dependents.filter(d => d.id !== deleting.id));
+    showToast('Dependent removed', 'success');
+    setDeleting(null);
+  }
+
+  function startEdit(dep) {
+    setEditing(dep);
+    setForm({ ...dep, dob: dep.dob || '' });
+  }
+
+  function startDelete(dep) {
+    setDeleting(dep);
+  }
+
+  function resetForm() {
+    setEditing(null);
+    setForm(initialForm());
+    setErrors({});
+  }
+
+  return (
+    <>
+      <section className="dashPanel">
+        <div className="panelTitle"><h3>Family Members</h3><button className="button small" onClick={() => setEditing(null) || setForm(initialForm())}><Plus size={14} /> Add Dependent</button></div>
+        {dependents.length === 0 ? (
+          <EmptyState icon={Users} title="No dependents yet" hint="Add family members to manage their health information and book appointments on their behalf.">
+            <button className="button small" onClick={() => setEditing(null) || setForm(initialForm())}>Add First Dependent</button>
+          </EmptyState>
+        ) : (
+          <div className="dependentGrid">
+            {dependents.map(dep => (
+              <article className="dependentCard" key={dep.id}>
+                <div className="avatar lg">{dep.name.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase()}</div>
+                <h3>{dep.name}</h3>
+                <Badge tone={dep.relationship === 'child' ? 'info' : dep.relationship === 'parent' ? 'warn' : ''}>{dep.relationship}</Badge>
+                {dep.dob && <p><Calendar size={14} /> Born {fmtDate(dep.dob)} ({calculateAge(dep.dob)})</p>}
+                {dep.gender && <p><HeartPulse size={14} /> {dep.gender}</p>}
+                {dep.bloodGroup && <p>Blood group: <b>{dep.bloodGroup}</b></p>}
+                {dep.allergies && <p className="alert"><AlertTriangle size={13} /> Allergies: {dep.allergies}</p>}
+                {dep.medications && <p>Medications: {dep.medications}</p>}
+                {dep.conditions && <p>Conditions: {dep.conditions}</p>}
+                <div className="cardFoot">
+                  <button className="button small secondary" onClick={() => startEdit(dep)}><Edit size={14} /> Edit</button>
+                  <button className="button small danger" onClick={() => startDelete(dep)}><Trash2 size={14} /> Remove</button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Add/Edit Modal */}
+      {editing !== null && (
+        <Modal open onClose={resetForm} title={editing ? 'Edit Dependent' : 'Add Dependent'}>
+          <form onSubmit={handleSubmit}>
+            <Field id="dep-name" label="Full name" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} error={errors.name} autoFocus />
+            <Field id="dep-relationship" label="Relationship" as="select" value={form.relationship} onChange={e => setForm(f => ({ ...f, relationship: e.target.value }))} error={errors.relationship} options={RELATIONSHIPS.map(r => r.charAt(0).toUpperCase() + r.slice(1))} />
+            <div className="twoCol">
+              <Field id="dep-dob" label="Date of birth" type="date" value={form.dob} onChange={e => setForm(f => ({ ...f, dob: e.target.value }))} error={errors.dob} max={todayISO()} />
+              <Field id="dep-gender" label="Gender" as="select" value={form.gender || ''} onChange={e => setForm(f => ({ ...f, gender: e.target.value }))} options={['', ...GENDERS.map(g => g.charAt(0).toUpperCase() + g.slice(1))]} />
+            </div>
+            <Field id="dep-blood" label="Blood group" as="select" value={form.bloodGroup || ''} onChange={e => setForm(f => ({ ...f, bloodGroup: e.target.value }))} options={['', 'A+', 'A−', 'B+', 'B−', 'AB+', 'AB−', 'O+', 'O−']} />
+            <Field id="dep-allergies" label="Allergies" as="textarea" rows={2} value={form.allergies || ''} onChange={e => setForm(f => ({ ...f, allergies: e.target.value }))} placeholder="e.g. Penicillin, Peanuts" />
+            <Field id="dep-meds" label="Current medications" as="textarea" rows={2} value={form.medications || ''} onChange={e => setForm(f => ({ ...f, medications: e.target.value }))} placeholder="e.g. Lisinopril 10mg daily" />
+            <Field id="dep-conditions" label="Medical conditions" as="textarea" rows={2} value={form.conditions || ''} onChange={e => setForm(f => ({ ...f, conditions: e.target.value }))} placeholder="e.g. Asthma, Diabetes" />
+            <Field id="dep-notes" label="Notes" as="textarea" rows={3} value={form.notes || ''} onChange={e => setForm(f => ({ ...f, notes: e.target.value }))} placeholder="Additional notes for care team" />
+            <div className="actions">
+              <button className="button secondary" type="button" onClick={resetForm}>Cancel</button>
+              <button className="button" type="submit" disabled={busy}>{busy ? <Spinner label="Saving…" /> : (editing ? 'Save Changes' : 'Add Dependent')}</button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleting && (
+        <Modal open onClose={() => setDeleting(null)} title="Remove Dependent?">
+          <p>Are you sure you want to remove <b>{deleting.name}</b>? This action cannot be undone.</p>
+          <div className="actions">
+            <button className="button danger" onClick={handleDelete}><Trash2 size={15} /> Yes, remove</button>
+            <button className="button secondary" onClick={() => setDeleting(null)}>Cancel</button>
+          </div>
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function initialForm() {
+  return { name: '', relationship: 'child', dob: '', gender: '', bloodGroup: '', allergies: '', medications: '', conditions: '', notes: '' };
+}
+
+function calculateAge(dob) {
+  const birth = new Date(dob);
+  const today = new Date();
+  let age = today.getFullYear() - birth.getFullYear();
+  const m = today.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && today.getDate() < birth.getDate())) age--;
+  return age + (age === 1 ? ' year' : ' years');
 }

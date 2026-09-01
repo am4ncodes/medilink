@@ -79,11 +79,26 @@ r.patch('/:id', asyncH(async (req, res) => {
     throw httpError(403, 'Only admins can set arbitrary statuses; patients may cancel.');
   }
 
+  const oldDate = appt.date;
+  const oldTime = appt.time;
+  const provider = await prisma.provider.findUnique({ where: { id: appt.providerId } });
+
   const updated = await prisma.appointment.update({
     where: { id: appt.id },
     data: { ...body, ...(body.date || body.time ? { status: body.status ?? 'Rescheduled' } : {}) },
   });
+
   await audit(req.user.id, isOwner ? 'APPT_RESCHEDULE' : 'APPT_ADMIN_UPDATE', `Appointment:${appt.id}`, req, body);
+
+  // Real-time notifications
+  if (body.date || body.time) {
+    notify.appointmentRescheduled(appt.patientId, { provider: provider?.name, date: body.date || oldDate, time: body.time || oldTime })
+      .catch((e) => console.error('[notify]', e.message));
+  } else if (body.status === 'Cancelled') {
+    notify.appointmentCancelled(appt.patientId, { provider: provider?.name, date: oldDate, time: oldTime })
+      .catch((e) => console.error('[notify]', e.message));
+  }
+
   res.json({ appointment: updated });
 }));
 
@@ -92,8 +107,14 @@ r.delete('/:id', asyncH(async (req, res) => {
   const appt = await prisma.appointment.findUnique({ where: { id: req.params.id } });
   if (!appt) throw httpError(404, 'Not found');
   if (appt.patientId !== req.user.id && req.user.role !== 'admin') throw httpError(403, 'Forbidden');
+
+  const provider = await prisma.provider.findUnique({ where: { id: appt.providerId } });
   await prisma.appointment.update({ where: { id: appt.id }, data: { status: 'Cancelled' } });
   await audit(req.user.id, 'APPT_CANCEL', `Appointment:${appt.id}`, req);
+
+  notify.appointmentCancelled(appt.patientId, { provider: provider?.name, date: appt.date, time: appt.time })
+    .catch((e) => console.error('[notify]', e.message));
+
   res.json({ ok: true });
 }));
 
